@@ -1,20 +1,11 @@
-"""VRAM por processo no Windows.
-
-nvidia-smi NAO serve aqui: com o driver em modo WDDM, que e o de toda placa de
-consumo, `--query-compute-apps=used_gpu_memory` devolve [N/A]. Verificado numa
-RTX 3060 com driver 616.56.
-
-O caminho que funciona e o contador de performance que o proprio Gerenciador de
-Tarefas usa. O nome da instancia carrega o pid e o LUID do adaptador:
+"""Read Windows dedicated GPU-memory counters by process and adapter.
 
     pid_17112_luid_0x00000000_0x00013274_phys_0
 
-Aviso de precisao: a soma por processo passa do total que o nvidia-smi reporta,
-medido em ~4% numa maquina real. Alocacao compartilhada aparece atribuida a mais
-de um processo. Por isso o planejador remede entre os degraus em vez de calcular
-o despejo inteiro de uma vez.
+The parser also accepts synthetic counter output for tests on other platforms.
 """
 
+import math
 import re
 import subprocess
 
@@ -25,14 +16,14 @@ _INSTANCE = re.compile(
 )
 
 _PS = (
-    "(Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage' -EA SilentlyContinue)"
+    "(Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage' -EA Stop)"
     '.CounterSamples | ForEach-Object { "$($_.InstanceName)=$($_.CookedValue)" }'
 )
 
 
 def _run(args, timeout=30):
     return subprocess.run(  # noqa: S603 - argv fixo, sem shell
-        args, capture_output=True, text=True, timeout=timeout, check=False
+        args, capture_output=True, text=True, timeout=timeout, check=True
     ).stdout
 
 
@@ -49,6 +40,8 @@ def parse_counters(text, names):
             # o PowerShell usa a virgula decimal em locale pt-BR
             used = float(value.replace(",", "."))
         except ValueError:
+            continue
+        if not math.isfinite(used) or used <= 0:
             continue
         pid = int(m.group("pid"))
         adapter = f"{m.group('hi')}_{m.group('lo')}"

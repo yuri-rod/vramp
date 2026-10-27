@@ -4,7 +4,12 @@ As amostras sao copias literais do que uma RTX 3060 devolveu, incluindo a
 virgula decimal do locale pt-BR, que quebra float() se ninguem tratar.
 """
 
-from vramp.detect.windows import parse_counters
+import subprocess
+import sys
+
+import pytest
+
+from vramp.detect.windows import _run, parse_counters
 
 NAMES = {17112: "ffmpeg.exe", 2464: "dwm.exe", 15496: "explorer.exe"}
 
@@ -68,3 +73,17 @@ def test_processo_sem_nome_conhecido_nao_quebra():
     (u,) = parse_counters(texto, NAMES)
 
     assert u.name == "?"
+
+
+@pytest.mark.parametrize("invalid", ["inf", "-inf", "NaN", "-10"])
+def test_invalid_counter_does_not_corrupt_a_valid_sample(invalid):
+    text = f"pid_17112_luid_0x0_0x1_phys_0=1000\npid_17112_luid_0x0_0x1_phys_1={invalid}\n"
+    (usage,) = parse_counters(text, NAMES)
+    assert usage.bytes_used == 1000
+
+
+def test_failed_detector_command_is_not_an_empty_success():
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        _run([sys.executable, "-c", "import sys; print('probe failed'); sys.exit(7)"])
+    assert error.value.returncode == 7
+    assert error.value.stdout.strip() == "probe failed"

@@ -1,9 +1,4 @@
-"""Decide o que ceder, sem executar nada.
-
-Separado da execucao de proposito: um governador que so age e impossivel de
-testar e de confiar. Aqui entra o estado do mundo e sai um Plan, que pode ser
-impresso, revisado, e so entao executado.
-"""
+"""Build a reviewable plan from a usage snapshot without executing actions."""
 
 from .model import Action, Plan, Priority, Step
 

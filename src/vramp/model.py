@@ -1,16 +1,7 @@
-"""Os tipos que o resto do vramp fala.
+"""Workload identity, priority and supported actions are independent inputs.
 
-Duas ideias sustentam o resto do desenho.
-
-A primeira: uma carga nao e "matavel ou protegida". Ela tem uma prioridade e um
-conjunto de coisas que sabe fazer quando a memoria acaba. Um transcode vale mais
-que um jogo e mesmo assim nao sabe ceder VRAM; um modelo do Ollama vale menos e
-sabe descarregar sem morrer. Sao eixos independentes.
-
-A segunda: identidade de carga NAO e nome de executavel. Numa maquina real,
-`ffmpeg.exe` pode ser a transmissao que a familia esta assistindo agora ou um
-lote de reencode que da pra recomecar amanha. Mesmo nome, prioridades opostas.
-Por isso Match combina varios sinais em vez de casar uma string.
+Match combines process signals so workloads sharing an executable can have
+different priorities. Actions describe a plan; this module does not execute them.
 """
 
 from dataclasses import dataclass, field
@@ -66,7 +57,7 @@ class Match:
     """
 
     name: tuple[str, ...] = ()  # substring do nome do processo
-    path: tuple[str, ...] = ()  # prefixo do caminho do executavel
+    path: tuple[str, ...] = ()  # substring do caminho do executavel
     parent: tuple[str, ...] = ()  # nome do processo pai
     cmdline: tuple[str, ...] = ()  # substring da linha de comando
     service: bool | None = None  # True = roda como servico (sessao 0)
@@ -74,6 +65,9 @@ class Match:
     def __post_init__(self):
         if not any((self.name, self.path, self.parent, self.cmdline)) and self.service is None:
             raise ValueError("Match vazio casaria com tudo; declare ao menos um criterio")
+        for field_name in ("name", "path", "parent", "cmdline"):
+            if any(not isinstance(term, str) or not term for term in getattr(self, field_name)):
+                raise ValueError(f"{field_name} patterns must be non-empty strings")
 
     def matches(self, u: Usage) -> bool:
         def any_in(needles, haystack):
@@ -134,13 +128,7 @@ class Action:
 
 @dataclass
 class Plan:
-    """O que o vramp faria, antes de fazer.
-
-    `blocked` existe porque a alternativa e pior: quando a unica saida seria
-    destruir trabalho caro que nao sabe ceder, o vramp relata e nao age. Um
-    governador que mata um transcode de 40 minutos em silencio nao e util, e
-    perigoso.
-    """
+    """Proposed actions and estimates, with kill-only workloads in `blocked`."""
 
     need_bytes: int
     actions: list[Action] = field(default_factory=list)

@@ -91,6 +91,12 @@ def test_match_vazio_e_recusado_na_construcao():
         Match()
 
 
+@pytest.mark.parametrize("field", ["name", "path", "parent", "cmdline"])
+def test_empty_pattern_cannot_turn_a_rule_into_a_catch_all(field):
+    with pytest.raises(ValueError, match="non-empty"):
+        Match(**{field: ("specific", "")})
+
+
 def test_workload_sem_match_cai_no_proprio_nome():
     w = Workload("ollama", Priority.BACKGROUND, (Step.YIELD,))
 

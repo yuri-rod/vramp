@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "vramp"
 version = "0.1.0"
-description = "A VRAM governor for a desktop GPU: make low-priority work yield memory instead of killing it."
+description = "Plan GPU memory reclamation using workload identity, priority and supported actions."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

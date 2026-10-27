@@ -1,123 +1,121 @@
 # vramp
 
-A VRAM governor for a desktop GPU. When something important needs memory, vramp
-makes lower-priority work **yield** it, and only kills as a last resort.
+Plan GPU memory reclamation using workload identity, priority and the actions
+each workload supports.
 
-Games, Ollama, ComfyUI, llama.cpp, Blender and a transcode all want the same
-consumer GPU. The datacenter answer to this is a Kubernetes scheduler, which is
-not a thing you run on your desktop. The desktop answer, so far, has been a
-kill list.
+vramp is a Python library for developers building desktop GPU schedulers. Given
+process usage and workload rules, it proposes actions such as unloading a model
+or closing an application. It leaves unknown work alone, preserves equal or
+higher priorities, and reports kill-only workloads as blocked.
 
-A kill list is a blunt instrument, and this README is mostly about why.
+The current implementation contains a model, a planner and a Windows usage
+reader. It does not execute actions, unload models, kill processes or run a
+daemon. Execution adapters are not implemented.
 
-## The idea
+## Run a synthetic plan
 
-Two things are true at once and a list can express neither:
+Python 3.10 or later is required. The model and planner use only the standard
+library and run without a GPU or external services.
 
-- **Priority is not the same as capability.** A transcode may outrank a game and
-  still have no way to give memory back. An Ollama model may outrank nothing and
-  unload cleanly in a second.
-- **Identity is not the executable name.** More on that below, because it is the
-  case that shaped the whole design.
-
-So vramp models a workload as a priority plus a ladder of what it can actually
-do, and picks the gentlest rung that frees enough:
-
-```
-YIELD → PAUSE → CLOSE → KILL
-```
-
-Ollama unloads a model through its API and the server stays up. ComfyUI frees
-memory through its endpoint. A browser closes gracefully. Killing is the rung of
-last resort, not the mechanism.
-
-After each rung vramp measures again, because per-process VRAM accounting is
-approximate (see Accuracy), and stops as soon as the budget is met.
-
-## The ffmpeg problem
-
-This is the case worth reading even if you never run vramp.
-
-On a real machine there can be two `ffmpeg.exe` processes at the same time:
-
-```
-C:\Program Files\Jellyfin\Server\ffmpeg.exe          the family is watching, right now
-C:\Users\me\AppData\...\WinGet\Links\ffmpeg.exe      a batch re-encode, restartable
+```sh
+git clone https://github.com/yuri-rod/vramp.git
+cd vramp
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[dev]'
+python examples/plan_demo.py
 ```
 
-Same process name. Opposite priorities. One of them must never be touched while
-someone is watching; the other should absolutely step aside for a game.
+Expected output:
 
-Now put that against how a kill-list tool decides. Tools in this space, including
-[gpu-game-guard](https://github.com/yuri-rod/gpu-game-guard), match on process
-name and protect a list of names. `jellyfin` on that list does not protect the
-transcode, because the process holding the VRAM is not `jellyfin.exe` — it is the
-`ffmpeg.exe` that Jellyfin spawned. The protection lands on the wrong process and
-the family's stream dies when someone launches a game.
+```text
+YIELD ollama pid=101 estimate=4096 MiB
+blocked workloads: 1
+estimated freed: 4096 MiB
+estimated budget met: True
+```
 
-That is not a bug you fix by adding `ffmpeg` to the list, because that also
-protects the batch job that should have yielded. There is no name-based answer.
+The [example](examples/plan_demo.py) uses synthetic processes on one adapter.
+Two processes share the name `ffmpeg.exe`: one is a critical service, the other
+is a low-priority batch job. The service is excluded, the kill-only batch job is
+reported in `blocked`, and the planner selects the lower-priority model's
+`YIELD` step. The unclassified process is excluded too. No action is executed.
 
-**vramp's answer** is a matcher that combines signals, so you can describe your
-actual situation:
+## Matching workloads
+
+A rule can combine `name`, `path`, `parent`, `cmdline` and `service`:
 
 ```python
-Workload("jellyfin-transcode", Priority.CRITICAL,
-         steps=(Step.KILL,),
-         match=Match(name=("ffmpeg",), service=True))
+from vramp.model import Match, Priority, Step, Workload
 
-Workload("batch-encode", Priority.SCAVENGER,
-         steps=(Step.KILL,),
-         match=Match(name=("ffmpeg",), path=(r"\WinGet\Links",)))
+live_transcode = Workload(
+    "live-transcode",
+    Priority.CRITICAL,
+    steps=(Step.KILL,),
+    match=Match(name=("ffmpeg",), service=True),
+)
 ```
 
-`name`, `path`, `parent`, `cmdline` and `service` combine with AND. Of these,
-`service=True` is the sturdiest discriminator on Windows: a media server runs as
-a service in session 0, your own batch job runs in your interactive session, and
-that boundary is enforced by the OS rather than by a string that changes when
-the app updates.
+Populated fields combine with AND; alternatives within one field combine with
+OR. String fields use case-insensitive substring matching. Paths normalize slash
+direction; they are not exact path or directory-boundary checks. `service=True`
+requires session 0 and `service=False` requires a known nonzero session. A
+missing required signal does not match. Empty rules and empty string patterns
+are rejected.
 
-A signal the detector could not collect never matches. A poorer detector
-therefore produces fewer matches, never wrong ones.
+The first matching workload wins. Put specific rules before broad ones. A
+workload without an explicit `Match` matches its name against the process name.
+Rules describe your policy; process identity alone does not establish that work
+can safely be interrupted.
 
-### The deeper limit, stated plainly
+## Planner behavior
 
-None of these signals answer the question that actually matters, which is
-**"is this work replaceable?"** A batch encode can be restarted tomorrow. A live
-stream cannot, because someone is watching now. No process attribute carries
-that.
+[plan.build](src/vramp/plan.py) takes the number of bytes needed, usage records,
+workload rules and the demanding workload's priority. It considers strictly
+lower priorities first, then larger memory users at the same priority. For each
+candidate it picks the first supported step in `YIELD`, `PAUSE`, `CLOSE`, `KILL`
+order. Kill-only candidates go into `blocked`, never `actions`.
 
-So vramp does two things instead of pretending:
+`Plan.frees` sums estimated memory and `Plan.enough` compares that estimate with
+the requested budget. They do not prove memory was released. The estimate uses
+the process's entire reported allocation; pausing or unloading may release less
+or no memory. A future executor must remeasure after each action and revalidate
+process identity before acting.
 
-- **Unclassified work is never touched.** The worst case becomes "failed to free
-  memory", not "destroyed hours of work". This is the opposite of a kill-list
-  default, where anything not on the protect list is fair game.
-- **Work that can only die is reported, not executed.** If the only way to hit
-  the budget is to kill something expensive that has no yield path, vramp puts it
-  in `blocked` and hands you the decision.
+Supply usage records for one target adapter. The planner does not distinguish
+adapter budgets or deduplicate the same process across adapters.
 
-## Accuracy
+## Windows usage reader
 
-Per-process VRAM is approximate, and vramp is built around that rather than
-around a number it wishes were exact.
+[detect/windows.py](src/vramp/detect/windows.py) reads
+`\GPU Process Memory(*)\Dedicated Usage` through PowerShell and obtains names
+with `tasklist`. `usage()` returns `Usage` records grouped by process ID and
+adapter LUID. It populates PID, name, adapter and bytes, but does not collect
+paths, parents, command lines or session IDs. Rules requiring those signals
+need caller-supplied metadata.
 
-`nvidia-smi --query-compute-apps=used_gpu_memory` returns `[N/A]` on Windows with
-the WDDM driver, which is every consumer card. Verified on an RTX 3060, driver
-616.56. vramp reads the same performance counter Task Manager uses,
-`\GPU Process Memory(*)\Dedicated Usage`, whose instance name carries the pid and
-the adapter LUID.
+`parse_counters(text, names)` can parse saved or synthetic counter text on any
+platform. It supports decimal commas and ignores malformed, non-finite,
+negative and zero samples. Failed commands, missing executables and timeouts
+raise exceptions instead of returning an empty successful snapshot. Counter
+availability and localization depend on the Windows installation; there is no
+Linux detector or live hardware test in this suite.
 
-Summing that per process overshoots the adapter total that `nvidia-smi` reports
-by roughly 4% on a real machine, because shared allocations are attributed to
-more than one process. Hence: act one rung at a time, re-measure, stop at the
-budget.
+## Development
 
-## Status
+```sh
+python -m pytest -q
+python -m pip install ruff==0.16.5
+ruff check src tests examples
+ruff format --check src tests examples
+```
 
-Early. The model, the planner and the Windows detector exist and are tested. The
-adapters that perform the yielding, and the daemon that watches pressure, are
-next.
+[Tests](tests) cover compound matching, protected priorities, blocked actions,
+counter parsing and detector command failures. They use fixtures and a local
+Python subprocess, without querying a GPU or controlling workloads. CI runs
+Python 3.10 through 3.13 on Linux and Windows, plus the synthetic example.
 
-## License
+For contributions, include a reproducible input and regression test when
+changing matching or planning decisions. Keep execution separate from planning.
 
-MIT. See [LICENSE](LICENSE).
+Licensed under [MIT](LICENSE).
