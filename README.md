@@ -118,4 +118,4 @@ Python 3.10 through 3.13 on Linux and Windows, plus the synthetic example.
 For contributions, include a reproducible input and regression test when
 changing matching or planning decisions. Keep execution separate from planning.
 
-Licensed under [MIT](LICENSE).
+See [CHANGELOG.md](CHANGELOG.md) for version history. Licensed under [MIT](LICENSE).

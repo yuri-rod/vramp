@@ -1,1 +1,2 @@
+include CHANGELOG.md
 include examples/plan_demo.py
