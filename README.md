@@ -105,7 +105,7 @@ Linux detector or live hardware test in this suite.
 
 ```sh
 python -m pytest -q
-python -m pip install ruff==0.16.5
+python -m pip install ruff==0.17.8
 ruff check src tests examples
 ruff format --check src tests examples
 ```
@@ -113,7 +113,7 @@ ruff format --check src tests examples
 [Tests](tests) cover compound matching, protected priorities, blocked actions,
 counter parsing and detector command failures. They use fixtures and a local
 Python subprocess, without querying a GPU or controlling workloads. CI runs
-Python 3.10 through 3.13 on Linux and Windows, plus the synthetic example.
+Python 3.10 through 3.15 on Linux and Windows, plus the synthetic example.
 
 For contributions, include a reproducible input and regression test when
 changing matching or planning decisions. Keep execution separate from planning.

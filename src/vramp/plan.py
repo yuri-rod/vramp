@@ -37,7 +37,7 @@ def build(need_bytes, usages, workloads, demanding: Priority):
     candidates = []
     for u in usages:
         w = _match(u, workloads)
-        if w is None or w.priority >= demanding:
+        if w is None or w.priority >= demanding or u.bytes_used <= 0:
             continue
         candidates.append((w, u))
 

@@ -85,3 +85,20 @@ def test_processo_desconhecido_e_ignorado():
 
     assert plan.actions == []
     assert plan.blocked == []
+
+
+def test_ignora_processo_com_zero_bytes():
+    plan = build(1000 * MB, [use(1, "ollama.exe", 0)], [OLLAMA], Priority.FOREGROUND)
+    assert plan.actions == []
+    assert not plan.enough
+
+
+def test_suporta_degraus_pause_e_close():
+    pause_work = Workload("pausable", Priority.BACKGROUND, (Step.PAUSE, Step.KILL))
+    close_work = Workload("closable", Priority.BACKGROUND, (Step.CLOSE, Step.KILL))
+
+    plan1 = build(1000 * MB, [use(1, "pausable.exe", 2000)], [pause_work], Priority.FOREGROUND)
+    assert [a.step for a in plan1.actions] == [Step.PAUSE]
+
+    plan2 = build(1000 * MB, [use(2, "closable.exe", 2000)], [close_work], Priority.FOREGROUND)
+    assert [a.step for a in plan2.actions] == [Step.CLOSE]

@@ -2,6 +2,7 @@
 
 ## 0.1.1 (unreleased)
 
+- Skip zero-byte usage records when choosing workloads to pause or close.
 - Reject empty string match patterns that could classify every process with a
   known signal, and reject non-string patterns before matching.
 - Ignore non-finite and negative counter samples before aggregation so they

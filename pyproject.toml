@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -31,7 +31,7 @@ Repository = "https://github.com/yuri-rod/vramp"
 Issues = "https://github.com/yuri-rod/vramp/issues"
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=9.2"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
